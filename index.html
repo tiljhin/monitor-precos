@@ -81,8 +81,13 @@ a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
 .price{font-weight:800;white-space:nowrap}
 .up{color:var(--bad)}.dn{color:var(--ok)}
 /* admin */
-.adm{display:none;background:#17122a;border:1px solid #4a3a7a;border-radius:14px;padding:16px;margin-bottom:14px}
-.adm.open{display:block}
+.modal{display:none;position:fixed;inset:0;background:#000b;backdrop-filter:blur(4px);z-index:50;align-items:center;justify-content:center;padding:20px}
+.modal.open{display:flex}
+.mbox{background:linear-gradient(180deg,#1c1633,#14102a);border:1px solid #4a3a7a;border-radius:18px;padding:22px;width:min(980px,100%);max-height:90vh;overflow:auto;position:relative;box-shadow:0 20px 80px #000a,0 0 40px #b9a3ff18}
+.mbox.sm{width:min(420px,100%)}
+.x{position:absolute;top:12px;right:14px;background:#2a2140;border:1px solid #4a3a7a;color:var(--vio);border-radius:10px;width:32px;height:32px;cursor:pointer;font-size:15px;font-weight:800}
+.x:hover{background:#3a2d63}
+.adm-btn.alt{background:transparent}.adm-btn.alt:hover{background:#2a2140}
 .adm h3{margin:0 0 10px;color:var(--vio);font-size:13px;letter-spacing:.8px}
 .adm input{background:#0b0807;border:1px solid #4a3a7a;color:var(--txt);border-radius:10px;padding:8px 10px;font-size:13px;min-width:0}
 .adm .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
@@ -100,6 +105,7 @@ a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
   <div class="sec">Produtos</div>
   <div class="nav" id="tabs"></div>
   <button class="adm-btn" id="admBtn">🔒 ADMIN</button>
+  <button class="adm-btn alt" id="prodBtn">📦 PRODUTOS</button>
   <div class="legend">
     <div><span class="tag t-ok">NACIONAL</span> vendedor do Brasil</div>
     <div><span class="tag t-in">IMPORTADO</span> vem de fora</div>
@@ -114,7 +120,8 @@ a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
     <div class="pill">Coleta <b>3x ao dia</b> · 7h55 · 14h55 · 20h55 · <span id="lastc">—</span></div>
   </div>
 
-  <div class="adm" id="adm">
+  <div class="modal" id="adm"><div class="mbox adm" id="mbox">
+    <button class="x" id="admX" title="Fechar">✕</button>
     <div id="admLogin">
       <h3>ÁREA ADMIN</h3>
       <div class="row"><input type="password" id="admPw" placeholder="senha" autocomplete="current-password"><button class="b-go" id="admEnter">Entrar</button></div>
@@ -133,7 +140,7 @@ a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
       </div>
       <div class="msg" id="admMsg2">A próxima coleta já inclui o produto novo. Pra coletar na hora, me peça no chat.</div>
     </div>
-  </div>
+  </div></div>
 
   <div class="kpis" id="kpis"></div>
 
@@ -237,7 +244,7 @@ function draw(h){
 }
 async function starClick(e){
   const b=e.target.closest('.star');if(!b)return;
-  if(!PW){$('adm').classList.add('open');$('admMsg1').textContent='Entre com a senha para marcar anúncios.';$('admPw').focus();window.scrollTo({top:0,behavior:'smooth'});return}
+  if(!PW){openModal('star','Entre com a senha para marcar anúncios.');return}
   const r=view.find(x=>x.link===b.dataset.l);if(!r)return;
   const on=!favSet.has(r.link);
   try{await rpc('preco_fav',{p_senha:PW,p_produto_id:cur.id,p_link:r.link,p_titulo:r.titulo,p_on:on});
@@ -261,16 +268,31 @@ async function drawFavs(){
   el.innerHTML=cards.join('');
 }
 /* ===== ADMIN ===== */
-$('admBtn').onclick=()=>$('adm').classList.toggle('open');
+let want='prod';
+function openModal(why,msg){
+  want=why;$('adm').classList.add('open');
+  $('mbox').classList.toggle('sm',!PW);
+  $('admLogin').style.display=PW?'none':'block';$('admPanel').style.display=PW?'block':'none';
+  $('admMsg1').textContent=msg||'';
+  if(PW)admList();else setTimeout(()=>$('admPw').focus(),50);
+}
+function closeModal(){$('adm').classList.remove('open')}
+$('admBtn').onclick=()=>{if(PW){PW=null;$('admPw').value='';$('admBtn').textContent='🔒 ADMIN';render()}else openModal('login')};
+$('prodBtn').onclick=()=>openModal('prod',PW?'':'Entre pra gerenciar os produtos.');
+$('admX').onclick=closeModal;
+$('adm').onclick=e=>{if(e.target.id==='adm')closeModal()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 $('admEnter').onclick=async()=>{
   const pw=$('admPw').value;$('admMsg1').textContent='Verificando...';
   try{const ok=await rpc('preco_admin_ok',{p_senha:pw});
-    if(ok){PW=pw;$('admLogin').style.display='none';$('admPanel').style.display='block';$('admBtn').textContent='🔓 ADMIN';admList()}
+    if(ok){PW=pw;$('admBtn').textContent='🔓 ADMIN (sair)';
+      if(want==='prod')openModal('prod');else closeModal();
+      $('admPw').value=''}
     else $('admMsg1').textContent='Senha incorreta.';
   }catch(e){$('admMsg1').textContent='Erro ao verificar.'}
 };
 $('admPw').onkeydown=e=>{if(e.key==='Enter')$('admEnter').click()};
-$('admOut').onclick=()=>{PW=null;$('admPw').value='';$('admLogin').style.display='block';$('admPanel').style.display='none';$('admBtn').textContent='🔒 ADMIN';$('adm').classList.remove('open')};
+$('admOut').onclick=()=>{PW=null;$('admPw').value='';$('admBtn').textContent='🔒 ADMIN';closeModal()};
 async function admList(){
   const all=await q('preco_produtos?order=id');
   $('admTb').innerHTML='<tr><th>Produto</th><th>Busca no ML</th><th>Alvo (R$)</th><th>Ativo</th><th></th></tr>'+all.map(p=>
