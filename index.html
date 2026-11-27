@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monitor de Preços · TIL JHIN</title>
+<style>
+:root{--bg:#0e0b09;--card:#1a1411;--line:#2e231c;--txt:#f3e9df;--mut:#a8968a;--fire:#ff8a2a;--fire2:#ffb347;--ok:#5ad17a;--bad:#ff5a4d}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 500px at 50% -10%,#2a1a10 0,var(--bg) 60%);color:var(--txt);font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+header{padding:28px 20px 8px;max-width:1100px;margin:auto}
+h1{margin:0;font-size:26px;letter-spacing:.5px}h1 span{color:var(--fire)}
+.sub{color:var(--mut);margin-top:4px}
+main{max-width:1100px;margin:auto;padding:12px 20px 60px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.tab{background:var(--card);border:1px solid var(--line);color:var(--txt);padding:9px 16px;border-radius:12px;cursor:pointer;font-size:14px}
+.tab.on{background:var(--fire);color:#1a0e05;border-color:var(--fire);font-weight:700}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.kpi b{display:block;font-size:24px;color:var(--fire2)}.kpi small{color:var(--mut)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:16px;overflow:auto}
+table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);font-size:14px}
+th{color:var(--mut);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+tr.sus td{opacity:.55}
+.tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+.t-ok{background:#16341f;color:var(--ok)}.t-bad{background:#3d1612;color:var(--bad)}.t-in{background:#3a2a10;color:var(--fire2)}
+a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
+.price{font-weight:700;white-space:nowrap}
+.hint{color:var(--mut);font-size:13px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>MONITOR DE <span>PREÇOS</span></h1>
+  <div class="sub">Mercado Livre · coleta diária · anúncios suspeitos aparecem apagados</div>
+</header>
+<main>
+  <div class="tabs" id="tabs"></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="box"><div id="chart"></div><div class="hint">Menor preço de anúncio confiável (nacional, não suspeito) em cada coleta.</div></div>
+  <div class="box"><table id="tb"></table></div>
+</main>
+<script>
+const URL_='https://esskaoatzwyjivsbcrgd.supabase.co', KEY='sb_publishable_9w7Dzc7Iy97norl-vgyH8w_xBnusApi';
+const H={apikey:KEY,Authorization:'Bearer '+KEY};
+const brl=n=>'R$ '+Number(n).toLocaleString('pt-BR');
+const q=p=>fetch(URL_+'/rest/v1/'+p,{headers:H}).then(r=>r.json());
+let prods=[],cur=null;
+async function init(){
+  prods=await q('preco_produtos?ativo=eq.true&order=id');
+  const t=document.getElementById('tabs');
+  t.innerHTML=prods.map(p=>`<button class="tab" data-id="${p.id}">${p.nome}</button>`).join('');
+  t.onclick=e=>{const b=e.target.closest('.tab');if(b)load(+b.dataset.id)};
+  if(prods.length)load(prods[0].id);
+}
+async function load(id){
+  cur=prods.find(p=>p.id===id);
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',+b.dataset.id===id));
+  const rows=await q(`preco_historico?produto_id=eq.${id}&order=coletado_em.desc&limit=500`);
+  if(!rows.length){document.getElementById('tb').innerHTML='<tr><td>Sem dados ainda.</td></tr>';return}
+  const lastTs=rows[0].coletado_em.slice(0,13);
+  const last=rows.filter(r=>r.coletado_em.slice(0,13)===lastTs).sort((a,b)=>a.preco-b.preco);
+  const good=last.filter(r=>!r.suspeito);
+  const best=good[0];
+  document.getElementById('kpis').innerHTML=
+   `<div class="kpi"><small>Melhor preço confiável</small><b>${best?brl(best.preco):'—'}</b></div>
+    <div class="kpi"><small>Preço-alvo</small><b>${cur.preco_alvo?brl(cur.preco_alvo):'—'}</b></div>
+    <div class="kpi"><small>Anúncios suspeitos</small><b>${last.filter(r=>r.suspeito).length}</b></div>
+    <div class="kpi"><small>Última coleta</small><b style="font-size:17px">${new Date(rows[0].coletado_em).toLocaleString('pt-BR')}</b></div>`;
+  document.getElementById('tb').innerHTML=
+   '<tr><th>Placa</th><th>Preço</th><th>Vendedor</th><th>Nota</th><th>Vendas</th><th>Status</th><th></th></tr>'+
+   last.map(r=>`<tr class="${r.suspeito?'sus':''}"><td>${r.titulo}</td><td class="price">${brl(r.preco)}</td><td>${r.vendedor||'—'}</td><td>${r.nota??'—'}</td><td>${r.vendas||'—'}</td><td>${
+     r.suspeito?'<span class="tag t-bad">SUSPEITO</span>':r.internacional?'<span class="tag t-in">IMPORTADO</span>':'<span class="tag t-ok">NACIONAL</span>'}</td><td>${r.link?`<a href="${r.link}" target="_blank" rel="noopener">abrir ↗</a>`:''}</td></tr>`).join('');
+  draw(rows);
+}
+function draw(rows){
+  const by={};rows.filter(r=>!r.suspeito&&!r.internacional).forEach(r=>{const k=r.coletado_em.slice(0,13);(by[k]=by[k]||[]).push(r.preco)});
+  const pts=Object.keys(by).sort().map(k=>({k,v:Math.min(...by[k])}));
+  const el=document.getElementById('chart');
+  if(pts.length<2){el.innerHTML='<div class="hint">O gráfico aparece a partir da 2ª coleta.</div>';return}
+  const W=1000,Hh=220,p=30,min=Math.min(...pts.map(x=>x.v))*.97,max=Math.max(...pts.map(x=>x.v))*1.03;
+  const X=i=>p+i*(W-2*p)/(pts.length-1),Y=v=>Hh-p-(v-min)/(max-min)*(Hh-2*p);
+  const d=pts.map((x,i)=>(i?'L':'M')+X(i)+' '+Y(x.v)).join(' ');
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${Hh}" width="100%"><path d="${d}" fill="none" stroke="#ff8a2a" stroke-width="3"/>${pts.map((x,i)=>`<circle cx="${X(i)}" cy="${Y(x.v)}" r="4" fill="#ffb347"/><text x="${X(i)}" y="${Y(x.v)-10}" fill="#f3e9df" font-size="12" text-anchor="middle">${brl(x.v)}</text>`).join('')}</svg>`;
+}
+init();
+</script>
+</body>
+</html>
