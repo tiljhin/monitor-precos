@@ -18,13 +18,22 @@ main{max-width:1100px;margin:auto;padding:12px 20px 60px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
 .kpi b{display:block;font-size:24px;color:var(--fire2)}.kpi small{color:var(--mut)}
+.kpi.hit{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset,0 0 24px #5ad17a33}
+.kpi.hit b{color:var(--ok)}
 .box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:16px;overflow:auto}
-table{width:100%;border-collapse:collapse;min-width:640px}
+.bar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px;color:var(--mut);font-size:13px}
+.bar label{cursor:pointer;display:flex;gap:6px;align-items:center}
+table{width:100%;border-collapse:collapse;min-width:720px}
 th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);font-size:14px}
-th{color:var(--mut);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.6px}
-tr.sus td{opacity:.55}
+th{color:var(--mut);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.6px;cursor:pointer;user-select:none;white-space:nowrap}
+th:hover{color:var(--fire2)}th.on{color:var(--fire)}
+tr.sus td{opacity:.5}
+tr.drop td{background:#5ad17a14}
+tr.drop td:first-child{box-shadow:3px 0 0 var(--ok) inset}
 .tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
 .t-ok{background:#16341f;color:var(--ok)}.t-bad{background:#3d1612;color:var(--bad)}.t-in{background:#3a2a10;color:var(--fire2)}
+.t-drop{background:var(--ok);color:#06210f;margin-left:6px}.t-up{background:#3d1612;color:var(--bad);margin-left:6px}
+.t-new{background:#2a2140;color:#b9a3ff;margin-left:6px}.t-min{background:var(--fire);color:#1a0e05;margin-left:6px}
 a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
 .price{font-weight:700;white-space:nowrap}
 .hint{color:var(--mut);font-size:13px;margin-top:8px}
@@ -33,56 +42,95 @@ a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
 <body>
 <header>
   <h1>MONITOR DE <span>PREÇOS</span></h1>
-  <div class="sub">Mercado Livre · coleta diária · anúncios suspeitos aparecem apagados</div>
+  <div class="sub">Mercado Livre · coleta 3x ao dia (manhã, tarde e noite) · anúncios suspeitos aparecem apagados</div>
 </header>
 <main>
   <div class="tabs" id="tabs"></div>
   <div class="kpis" id="kpis"></div>
   <div class="box"><div id="chart"></div><div class="hint">Menor preço de anúncio confiável (nacional, não suspeito) em cada coleta.</div></div>
-  <div class="box"><table id="tb"></table></div>
+  <div class="box">
+    <div class="bar">
+      <label><input type="checkbox" id="hideSus"> esconder suspeitos</label>
+      <label><input type="checkbox" id="hideIntl"> esconder importados</label>
+      <span>Clique no título da coluna para ordenar.</span>
+    </div>
+    <table id="tb"></table>
+  </div>
 </main>
 <script>
 const URL_='https://esskaoatzwyjivsbcrgd.supabase.co', KEY='sb_publishable_9w7Dzc7Iy97norl-vgyH8w_xBnusApi';
 const H={apikey:KEY,Authorization:'Bearer '+KEY};
 const brl=n=>'R$ '+Number(n).toLocaleString('pt-BR');
 const q=p=>fetch(URL_+'/rest/v1/'+p,{headers:H}).then(r=>r.json());
-let prods=[],cur=null;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ST={nacional:0,importado:1,suspeito:2};
+const stOf=r=>r.suspeito?'suspeito':r.internacional?'importado':'nacional';
+let prods=[],cur=null,view=[],sort={k:'preco',d:1};
+const COLS=[['titulo','Placa'],['preco','Preço'],['vendedor','Vendedor'],['nota','Nota'],['vendas','Vendas'],['status','Status']];
+const num=v=>parseInt(String(v||'').replace(/\D/g,''))||0;
+const val=(r,k)=>k==='status'?ST[stOf(r)]:k==='vendas'?num(r.vendas):k==='nota'?(r.nota??-1):k==='preco'?r.preco:String(r[k]||'').toLowerCase();
+
 async function init(){
   prods=await q('preco_produtos?ativo=eq.true&order=id');
   const t=document.getElementById('tabs');
-  t.innerHTML=prods.map(p=>`<button class="tab" data-id="${p.id}">${p.nome}</button>`).join('');
+  t.innerHTML=prods.map(p=>`<button class="tab" data-id="${p.id}">${esc(p.nome)}</button>`).join('');
   t.onclick=e=>{const b=e.target.closest('.tab');if(b)load(+b.dataset.id)};
+  document.getElementById('hideSus').onchange=render;
+  document.getElementById('hideIntl').onchange=render;
   if(prods.length)load(prods[0].id);
 }
 async function load(id){
   cur=prods.find(p=>p.id===id);
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',+b.dataset.id===id));
-  const rows=await q(`preco_historico?produto_id=eq.${id}&order=coletado_em.desc&limit=500`);
-  if(!rows.length){document.getElementById('tb').innerHTML='<tr><td>Sem dados ainda.</td></tr>';return}
-  const lastTs=rows[0].coletado_em.slice(0,13);
-  const last=rows.filter(r=>r.coletado_em.slice(0,13)===lastTs).sort((a,b)=>a.preco-b.preco);
-  const good=last.filter(r=>!r.suspeito);
+  const rows=await q(`preco_historico?produto_id=eq.${id}&order=coletado_em.desc&limit=600`);
+  if(!rows.length){document.getElementById('tb').innerHTML='<tr><td>Sem dados ainda.</td></tr>';document.getElementById('kpis').innerHTML='';document.getElementById('chart').innerHTML='';return}
+  const hours=[...new Set(rows.map(r=>r.coletado_em.slice(0,13)))];
+  const last=rows.filter(r=>r.coletado_em.slice(0,13)===hours[0]);
+  const prevRows=hours[1]?rows.filter(r=>r.coletado_em.slice(0,13)===hours[1]):[];
+  const prev=new Map(prevRows.map(r=>[r.link,r.preco]));
+  const minHist=Math.min(...rows.filter(r=>!r.suspeito&&!r.internacional).map(r=>r.preco));
+  last.forEach(r=>{
+    const p=prev.get(r.link);
+    r.delta=(p!=null&&hours[1])?r.preco-p:null;
+    r.novo=hours[1]&&p==null;
+    r.minHist=!r.suspeito&&!r.internacional&&r.preco<=minHist&&hours[1];
+  });
+  view=last;
+  const good=last.filter(r=>!r.suspeito&&!r.internacional).sort((a,b)=>a.preco-b.preco);
   const best=good[0];
+  const drops=last.filter(r=>r.delta<0&&!r.suspeito).length;
+  const hit=best&&cur.preco_alvo&&best.preco<=cur.preco_alvo;
   document.getElementById('kpis').innerHTML=
-   `<div class="kpi"><small>Melhor preço confiável</small><b>${best?brl(best.preco):'—'}</b></div>
+   `<div class="kpi ${hit?'hit':''}"><small>Melhor preço confiável${hit?' · NO ALVO!':''}</small><b>${best?brl(best.preco):'—'}</b></div>
     <div class="kpi"><small>Preço-alvo</small><b>${cur.preco_alvo?brl(cur.preco_alvo):'—'}</b></div>
-    <div class="kpi"><small>Anúncios suspeitos</small><b>${last.filter(r=>r.suspeito).length}</b></div>
-    <div class="kpi"><small>Última coleta</small><b style="font-size:17px">${new Date(rows[0].coletado_em).toLocaleString('pt-BR')}</b></div>`;
-  document.getElementById('tb').innerHTML=
-   '<tr><th>Placa</th><th>Preço</th><th>Vendedor</th><th>Nota</th><th>Vendas</th><th>Status</th><th></th></tr>'+
-   last.map(r=>`<tr class="${r.suspeito?'sus':''}"><td>${r.titulo}</td><td class="price">${brl(r.preco)}</td><td>${r.vendedor||'—'}</td><td>${r.nota??'—'}</td><td>${r.vendas||'—'}</td><td>${
-     r.suspeito?'<span class="tag t-bad">SUSPEITO</span>':r.internacional?'<span class="tag t-in">IMPORTADO</span>':'<span class="tag t-ok">NACIONAL</span>'}</td><td>${r.link?`<a href="${r.link}" target="_blank" rel="noopener">abrir ↗</a>`:''}</td></tr>`).join('');
-  draw(rows);
+    <div class="kpi ${drops?'hit':''}"><small>Quedas desde a coleta anterior</small><b>${hours[1]?('▼ '+drops):'—'}</b></div>
+    <div class="kpi"><small>Suspeitos nesta coleta</small><b>${last.filter(r=>r.suspeito).length}</b></div>
+    <div class="kpi"><small>Última coleta</small><b style="font-size:17px">${new Date(last[0].coletado_em).toLocaleString('pt-BR')}</b></div>`;
+  render();
+  const hist=await q(`preco_melhor_por_coleta?produto_id=eq.${id}&order=coleta.asc&limit=400`);
+  draw(hist);
 }
-function draw(rows){
-  const by={};rows.filter(r=>!r.suspeito&&!r.internacional).forEach(r=>{const k=r.coletado_em.slice(0,13);(by[k]=by[k]||[]).push(r.preco)});
-  const pts=Object.keys(by).sort().map(k=>({k,v:Math.min(...by[k])}));
+function render(){
+  const hs=document.getElementById('hideSus').checked,hi=document.getElementById('hideIntl').checked;
+  let rows=view.filter(r=>!(hs&&r.suspeito)&&!(hi&&r.internacional&&!r.suspeito));
+  rows=rows.slice().sort((a,b)=>{const x=val(a,sort.k),y=val(b,sort.k);return (x>y?1:x<y?-1:0)*sort.d||a.preco-b.preco});
+  const th=COLS.map(([k,l])=>`<th data-k="${k}" class="${sort.k===k?'on':''}">${l}${sort.k===k?(sort.d>0?' ▲':' ▼'):''}</th>`).join('')+'<th></th>';
+  document.getElementById('tb').innerHTML='<tr>'+th+'</tr>'+rows.map(r=>{
+    const badge=r.delta<0?`<span class="tag t-drop">▼ ${brl(-r.delta)}</span>`:r.delta>0?`<span class="tag t-up">▲ ${brl(r.delta)}</span>`:r.novo?'<span class="tag t-new">NOVO</span>':'';
+    const min=r.minHist?'<span class="tag t-min">MENOR DO HISTÓRICO</span>':'';
+    return `<tr class="${r.suspeito?'sus':''} ${r.delta<0&&!r.suspeito?'drop':''}"><td>${esc(r.titulo)}</td><td class="price">${brl(r.preco)}${badge}</td><td>${esc(r.vendedor)||'—'}</td><td>${r.nota??'—'}</td><td>${esc(r.vendas)||'—'}</td><td>${
+      r.suspeito?'<span class="tag t-bad">SUSPEITO</span>':r.internacional?'<span class="tag t-in">IMPORTADO</span>':'<span class="tag t-ok">NACIONAL</span>'}${min}</td><td>${r.link?`<a href="${esc(r.link)}" target="_blank" rel="noopener">abrir ↗</a>`:''}</td></tr>`}).join('');
+  document.querySelectorAll('#tb th[data-k]').forEach(h=>h.onclick=()=>{const k=h.dataset.k;sort=sort.k===k?{k,d:-sort.d}:{k,d:(k==='vendas'||k==='nota')?-1:1};render()});
+}
+function draw(h){
   const el=document.getElementById('chart');
+  const pts=h.map(x=>({k:x.coleta,v:+x.menor_preco}));
   if(pts.length<2){el.innerHTML='<div class="hint">O gráfico aparece a partir da 2ª coleta.</div>';return}
-  const W=1000,Hh=220,p=30,min=Math.min(...pts.map(x=>x.v))*.97,max=Math.max(...pts.map(x=>x.v))*1.03;
-  const X=i=>p+i*(W-2*p)/(pts.length-1),Y=v=>Hh-p-(v-min)/(max-min)*(Hh-2*p);
+  const W=1000,Hh=220,p=40,min=Math.min(...pts.map(x=>x.v))*.97,max=Math.max(...pts.map(x=>x.v))*1.03;
+  const X=i=>p+i*(W-2*p)/(pts.length-1),Y=v=>Hh-p-(v-min)/((max-min)||1)*(Hh-2*p);
   const d=pts.map((x,i)=>(i?'L':'M')+X(i)+' '+Y(x.v)).join(' ');
-  el.innerHTML=`<svg viewBox="0 0 ${W} ${Hh}" width="100%"><path d="${d}" fill="none" stroke="#ff8a2a" stroke-width="3"/>${pts.map((x,i)=>`<circle cx="${X(i)}" cy="${Y(x.v)}" r="4" fill="#ffb347"/><text x="${X(i)}" y="${Y(x.v)-10}" fill="#f3e9df" font-size="12" text-anchor="middle">${brl(x.v)}</text>`).join('')}</svg>`;
+  const lab=(x,i)=>new Date(x.k).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit'}).replace(', ',' ')+'h';
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${Hh}" width="100%"><path d="${d}" fill="none" stroke="#ff8a2a" stroke-width="3"/>${pts.map((x,i)=>`<circle cx="${X(i)}" cy="${Y(x.v)}" r="4" fill="#ffb347"/><text x="${X(i)}" y="${Y(x.v)-10}" fill="#f3e9df" font-size="12" text-anchor="middle">${brl(x.v)}</text><text x="${X(i)}" y="${Hh-8}" fill="#a8968a" font-size="11" text-anchor="middle">${lab(x,i)}</text>`).join('')}</svg>`;
 }
 init();
 </script>
