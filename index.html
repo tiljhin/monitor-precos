@@ -46,6 +46,16 @@ a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
 .b-go{background:#b9a3ff;color:#150f26}.b-ok{background:var(--ok);color:#06210f}.b-off{background:#3a2a10;color:var(--fire2)}.b-del{background:#3d1612;color:var(--bad)}
 .adm table{min-width:0}.adm td{font-size:13px}
 .msg{font-size:13px;margin-top:6px;color:var(--mut)}
+.star{background:none;border:0;color:#5a4a3f;font-size:20px;cursor:pointer;padding:0 4px;line-height:1}
+.star:hover{color:var(--fire2)}.star.on{color:#ffd23f;text-shadow:0 0 10px #ffd23f88}
+tr.fav td{background:#ffd23f0d}
+tr.fav td:first-child{box-shadow:3px 0 0 #ffd23f inset}
+.favs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.fcard{background:#221a10;border:1px solid #5a4a1f;border-radius:14px;padding:12px 14px}
+.fcard h4{margin:0 0 6px;font-size:13px;color:var(--txt);font-weight:600}
+.fcard .big{font-size:22px;font-weight:800;color:#ffd23f}
+.fcard .mut{color:var(--mut);font-size:12px}
+.up{color:var(--bad)}.dn{color:var(--ok)}
 .price{font-weight:700;white-space:nowrap}
 .hint{color:var(--mut);font-size:13px;margin-top:8px}
 </style>
@@ -83,6 +93,7 @@ a{color:var(--fire2);text-decoration:none}a:hover{text-decoration:underline}
   </div>
   <div class="tabs" id="tabs"></div>
   <div class="kpis" id="kpis"></div>
+  <div class="box" id="favBox" style="display:none"><div class="bar"><b style="color:#ffd23f">★ ACOMPANHANDO</b><span>anúncios que você marcou (marque pela estrela na tabela, com o admin logado)</span></div><div class="favs" id="favs"></div></div>
   <div class="box"><div id="chart"></div><div class="hint">Menor preço de anúncio confiável (nacional, não suspeito) em cada coleta.</div></div>
   <div class="box">
     <div class="bar">
@@ -101,7 +112,7 @@ const q=p=>fetch(URL_+'/rest/v1/'+p,{headers:H}).then(r=>r.json());
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ST={nacional:0,importado:1,suspeito:2};
 const stOf=r=>r.suspeito?'suspeito':r.internacional?'importado':'nacional';
-let prods=[],cur=null,view=[],sort={k:'preco',d:1};
+let prods=[],cur=null,view=[],sort={k:'preco',d:1},favSet=new Set();
 const COLS=[['titulo','Placa'],['preco','Preço'],['vendedor','Vendedor'],['nota','Nota'],['vendas','Vendas'],['status','Status']];
 const num=v=>parseInt(String(v||'').replace(/\D/g,''))||0;
 const val=(r,k)=>k==='status'?ST[stOf(r)]:k==='vendas'?num(r.vendas):k==='nota'?(r.nota??-1):k==='preco'?r.preco:String(r[k]||'').toLowerCase();
@@ -132,6 +143,7 @@ async function load(id){
     r.minHist=!r.suspeito&&!r.internacional&&r.preco<=minHist&&hours[1];
   });
   view=last;
+  favSet=new Set((await q('preco_favoritos?produto_id=eq.'+id)).map(f=>f.link));
   const good=last.filter(r=>!r.suspeito&&!r.internacional).sort((a,b)=>a.preco-b.preco);
   const best=good[0];
   const drops=last.filter(r=>r.delta<0&&!r.suspeito).length;
@@ -142,7 +154,7 @@ async function load(id){
     <div class="kpi ${drops?'hit':''}"><small>Quedas desde a coleta anterior</small><b>${hours[1]?('▼ '+drops):'—'}</b></div>
     <div class="kpi"><small>Suspeitos nesta coleta</small><b>${last.filter(r=>r.suspeito).length}</b></div>
     <div class="kpi"><small>Última coleta</small><b style="font-size:17px">${new Date(last[0].coletado_em).toLocaleString('pt-BR')}</b></div>`;
-  render();
+  render();drawFavs();
   const hist=await q(`preco_melhor_por_coleta?produto_id=eq.${id}&order=coleta.asc&limit=400`);
   draw(hist);
 }
@@ -150,12 +162,14 @@ function render(){
   const hs=document.getElementById('hideSus').checked,hi=document.getElementById('hideIntl').checked;
   let rows=view.filter(r=>!(hs&&r.suspeito)&&!(hi&&r.internacional&&!r.suspeito));
   rows=rows.slice().sort((a,b)=>{const x=val(a,sort.k),y=val(b,sort.k);return (x>y?1:x<y?-1:0)*sort.d||a.preco-b.preco});
-  const th=COLS.map(([k,l])=>`<th data-k="${k}" class="${sort.k===k?'on':''}">${l}${sort.k===k?(sort.d>0?' ▲':' ▼'):''}</th>`).join('')+'<th></th>';
+  const th='<th></th>'+COLS.map(([k,l])=>`<th data-k="${k}" class="${sort.k===k?'on':''}">${l}${sort.k===k?(sort.d>0?' ▲':' ▼'):''}</th>`).join('')+'<th></th>';
   document.getElementById('tb').innerHTML='<tr>'+th+'</tr>'+rows.map(r=>{
     const badge=r.delta<0?`<span class="tag t-drop">▼ ${brl(-r.delta)}</span>`:r.delta>0?`<span class="tag t-up">▲ ${brl(r.delta)}</span>`:r.novo?'<span class="tag t-new">NOVO</span>':'';
     const min=r.minHist?'<span class="tag t-min">MENOR DO HISTÓRICO</span>':'';
-    return `<tr class="${r.suspeito?'sus':''} ${r.delta<0&&!r.suspeito?'drop':''}"><td>${esc(r.titulo)}</td><td class="price">${brl(r.preco)}${badge}</td><td>${esc(r.vendedor)||'—'}</td><td>${r.nota??'—'}</td><td>${esc(r.vendas)||'—'}</td><td>${
+    const fv=favSet.has(r.link);
+    return `<tr class="${r.suspeito?'sus':''} ${r.delta<0&&!r.suspeito?'drop':''} ${fv?'fav':''}"><td>${r.link?`<button class="star ${fv?'on':''}" data-l="${esc(r.link)}" title="${fv?'Parar de acompanhar':'Acompanhar este anúncio'}">★</button>`:''}</td><td>${esc(r.titulo)}</td><td class="price">${brl(r.preco)}${badge}</td><td>${esc(r.vendedor)||'—'}</td><td>${r.nota??'—'}</td><td>${esc(r.vendas)||'—'}</td><td>${
       r.suspeito?'<span class="tag t-bad">SUSPEITO</span>':r.internacional?'<span class="tag t-in">IMPORTADO</span>':'<span class="tag t-ok">NACIONAL</span>'}${min}</td><td>${r.link?`<a href="${esc(r.link)}" target="_blank" rel="noopener">abrir ↗</a>`:''}</td></tr>`}).join('');
+  document.getElementById('tb').onclick=starClick;
   document.querySelectorAll('#tb th[data-k]').forEach(h=>h.onclick=()=>{const k=h.dataset.k;sort=sort.k===k?{k,d:-sort.d}:{k,d:(k==='vendas'||k==='nota')?-1:1};render()});
 }
 function draw(h){
@@ -203,6 +217,33 @@ $('nAdd').onclick=async()=>{
     $('nNome').value=$('nBusca').value=$('nAlvo').value='';$('admMsg2').textContent='Adicionado! Entra na próxima coleta (7h55, 14h55 ou 20h55).';await admList();await refreshTabs()
   }catch(e){$('admMsg2').textContent='Não deu pra adicionar.'}
 };
+async function starClick(e){
+  const b=e.target.closest('.star');if(!b)return;
+  if(!PW){$('adm').classList.add('open');$('admMsg1').textContent='Entre com a senha para marcar anúncios.';$('admPw').focus();window.scrollTo({top:0,behavior:'smooth'});return}
+  const r=view.find(x=>x.link===b.dataset.l);if(!r)return;
+  const on=!favSet.has(r.link);
+  try{await rpc('preco_fav',{p_senha:PW,p_produto_id:cur.id,p_link:r.link,p_titulo:r.titulo,p_on:on});
+    on?favSet.add(r.link):favSet.delete(r.link);render();drawFavs();
+  }catch(er){alert('Não deu pra marcar. Entre de novo no admin.')}
+}
+async function drawFavs(){
+  const box=$('favBox'),el=$('favs');
+  const links=[...favSet];
+  if(!links.length){box.style.display='none';return}
+  box.style.display='block';
+  const cards=await Promise.all(links.map(async l=>{
+    const h=await q('preco_historico?link=eq.'+encodeURIComponent(l)+'&order=coletado_em.desc&limit=120');
+    if(!h.length)return '';
+    const now=h[0],prev=h.find(x=>x.coletado_em.slice(0,13)!==now.coletado_em.slice(0,13));
+    const ps=h.map(x=>x.preco),mn=Math.min(...ps),mx=Math.max(...ps),first=h[h.length-1];
+    const d=prev?now.preco-prev.preco:null,dt=now.preco-first.preco;
+    const fmt=v=>v==null?'—':v===0?'igual':(v<0?`<span class="dn">▼ ${brl(-v)}</span>`:`<span class="up">▲ ${brl(v)}</span>`);
+    return `<div class="fcard"><h4>${esc(now.titulo)}</h4><div class="big">${brl(now.preco)}</div>
+      <div class="mut">${esc(now.vendedor)||'vendedor não informado'}${now.nota?' · nota '+now.nota:''}</div>
+      <div class="mut" style="margin-top:6px">desde a coleta anterior: ${fmt(d)}<br>desde que marquei: ${fmt(h.length>1?dt:null)}<br>menor: ${brl(mn)} · maior: ${brl(mx)} · ${h.length} coleta${h.length>1?'s':''}</div>
+      <div style="margin-top:8px"><a href="${esc(l)}" target="_blank" rel="noopener">abrir anúncio ↗</a></div></div>`}));
+  el.innerHTML=cards.join('');
+}
 async function refreshTabs(){
   prods=await q('preco_produtos?ativo=eq.true&order=id');
   $('tabs').innerHTML=prods.map(p=>`<button class="tab ${cur&&cur.id===p.id?'on':''}" data-id="${p.id}">${esc(p.nome)}</button>`).join('');
